@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Punto de venta</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+  <!-- ================= LOGIN ================= -->
+  <section id="pantallaLogin" class="login hidden">
+    <div class="login-marca">
+      <p class="marca" data-marca></p>
+      <div class="boleta" aria-hidden="true">
+        <div class="boleta-fila"><span>12 × Arroz Extra 1 kg</span><span>48.00</span></div>
+        <div class="boleta-fila"><span>2 × Gaseosa Cola 1.5 L</span><span>13.00</span></div>
+        <div class="boleta-fila"><span>1 × Aceite Vegetal</span><span>8.90</span></div>
+        <div class="boleta-total"><span>Total</span><span>S/ 69.90</span></div>
+      </div>
+      <h1>Cobra rápido.<br>Cuadra la caja sin dudas.</h1>
+    </div>
+    <form id="formLogin" class="login-form">
+      <h2>Ingresa a tu caja</h2>
+      <label class="campo">Usuario
+        <input name="usuario" autocomplete="username" required>
+      </label>
+      <label class="campo">Contraseña
+        <input name="clave" type="password" autocomplete="current-password" required>
+      </label>
+      <p id="errorLogin" class="error" role="alert"></p>
+      <button class="btn btn-primario btn-grande" type="submit">Ingresar</button>
+      <p class="nota">¿Olvidaste tu contraseña? Pídele al administrador que te asigne una nueva.</p>
+    </form>
+  </section>
+
+  <!-- ================= APLICACIÓN ================= -->
+  <div id="app" class="app hidden">
+    <nav class="barra">
+      <p class="marca" data-marca></p>
+      <div id="menu" class="menu"></div>
+      <div class="cuenta">
+        <strong id="cuentaNombre"></strong>
+        <span id="cuentaNegocio"></span>
+        <button id="btnClave" type="button">Cambiar contraseña</button>
+        <button id="btnSalir" type="button">Cerrar sesión</button>
+      </div>
+    </nav>
+
+    <div class="contenido">
+      <header class="cabecera">
+        <h1 id="titulo"></h1>
+        <span id="estadoConexion" class="chip"></span>
+        <div class="ml-auto flex gap-2 items-center">
+          <button id="btnPendientes" class="btn btn-aviso hidden" type="button"></button>
+          <button id="btnRechazadas" class="btn btn-peligro hidden" type="button"></button>
+          <button id="btnSincronizar" class="btn" type="button">Sincronizar inventario <kbd>F8</kbd></button>
+        </div>
+      </header>
+
+      <!-- Caja -->
+      <main id="vistaVender" class="caja hidden">
+        <section class="flex flex-col gap-4 min-h-0 min-w-0">
+          <div class="relative">
+            <input id="buscador" class="buscador" autocomplete="off" spellcheck="false"
+                   placeholder="Escanea un código o escribe el producto (12*arroz)" aria-label="Buscar producto">
+            <kbd class="buscador-tecla">F2</kbd>
+            <ul id="resultados" class="resultados hidden"></ul>
+          </div>
+          <div class="panel flex-1 overflow-auto min-h-0">
+            <table class="tabla">
+              <thead><tr><th>Producto</th><th class="centro">Cantidad</th><th class="num">Precio</th><th class="num">Importe</th><th></th></tr></thead>
+              <tbody id="carrito"></tbody>
+            </table>
+            <div id="carritoVacio" class="vacio">
+              <strong>Escanea el primer producto</strong>
+              <span>También puedes escribir parte del nombre y presionar Enter.</span>
+            </div>
+          </div>
+          <p class="atajos">
+            <span><kbd>↑</kbd><kbd>↓</kbd> elegir</span><span><kbd>+</kbd><kbd>−</kbd> cantidad</span>
+            <span><kbd>F4</kbd> escribir cantidad</span><span><kbd>Supr</kbd> quitar</span><span><kbd>F6</kbd> anular venta</span>
+          </p>
+        </section>
+
+        <aside class="flex flex-col gap-4 min-h-0 overflow-auto">
+          <div class="ticket">
+            <div class="ticket-fila"><span>Unidades</span><span id="totalUnidades">0</span></div>
+            <div class="ticket-fila"><span>Subtotal</span><span id="subtotal">S/ 0.00</span></div>
+            <div class="ticket-fila ahorro"><span>Ahorro por mayor</span><span id="ahorro">S/ 0.00</span></div>
+            <div class="ticket-total"><span>Total a cobrar</span><output id="total">S/ 0.00</output></div>
+            <button id="btnCobrar" class="btn btn-cobrar" type="button">Cobrar <kbd>F9</kbd></button>
+          </div>
+          <div id="sugerencias" class="sugerencia hidden" aria-live="polite">
+            <strong>Ofrécele al cliente</strong>
+            <ul id="listaSugerencias"></ul>
+          </div>
+          <div class="panel p-4">
+            <div class="flex justify-between items-baseline">
+              <strong>Ventas de hoy</strong><span class="tenue"><span id="resTickets">0</span> tickets</span>
+            </div>
+            <div id="resTotal" class="cifra">S/ 0.00</div>
+            <div id="resMetodos"></div>
+          </div>
+        </aside>
+      </main>
+
+      <!-- Paneles de administración (los llena panel.js) -->
+      <main id="vistaPanel" class="vista-panel hidden"></main>
+    </div>
+  </div>
+
+  <!-- ================= COBRO ================= -->
+  <dialog id="dialogoCobro" class="dialogo">
+    <h2>Cobrar venta</h2>
+    <output id="cobroTotal" class="cobro-total">S/ 0.00</output>
+    <div class="metodos">
+      <button type="button" class="metodo" data-metodo="Efectivo">Efectivo <kbd>E</kbd></button>
+      <button type="button" class="metodo" data-metodo="Yape">Yape <kbd>Y</kbd></button>
+      <button type="button" class="metodo" data-metodo="Plin">Plin <kbd>P</kbd></button>
+      <button type="button" class="metodo" data-metodo="Tarjeta">Tarjeta <kbd>T</kbd></button>
+    </div>
+    <div id="zonaEfectivo">
+      <label class="campo">Paga con (vacío si es exacto)
+        <input id="recibido" inputmode="decimal" autocomplete="off" class="grande">
+      </label>
+      <div class="vuelto"><span>Vuelto</span><output id="vuelto">S/ 0.00</output></div>
+    </div>
+    <p id="cobroError" class="error" role="alert"></p>
+    <div class="acciones">
+      <button id="btnCancelarCobro" type="button" class="btn">Cancelar <kbd>Esc</kbd></button>
+      <button id="btnConfirmar" type="button" class="btn btn-primario">Confirmar venta <kbd>Enter</kbd></button>
+    </div>
+  </dialog>
+
+  <!-- Formulario genérico para todo lo demás -->
+  <dialog id="dialogoForm" class="dialogo">
+    <form id="formDialogo" novalidate></form>
+  </dialog>
+
+  <div id="aviso" class="aviso hidden" role="status"></div>
+
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+  <script src="panel.js"></script>
+</body>
+</html>
