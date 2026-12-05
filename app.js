@@ -1,0 +1,819 @@
+/**
+ * POS multinegocio - Núcleo: sesión, API, caja y modo offline.
+ * Los paneles de administración están en panel.js.
+ */
+'use strict';
+
+/* ============================================================
+ * 1. BASE
+ * ============================================================ */
+
+const CONFIG = window.POS_CONFIG;
+const METODOS = ['Efectivo', 'Yape', 'Plin', 'Tarjeta'];
+const MAX_RESULTADOS = 12;
+const MAX_VUELTO_CENTIMOS = 100000; // S/ 1000: frena códigos escaneados en "Paga con"
+
+const $ = (id) => document.getElementById(id);
+
+function leer(llave, porDefecto) {
+  try {
+    const texto = localStorage.getItem(llave);
+    return texto ? JSON.parse(texto) : porDefecto;
+  } catch (e) {
+    return porDefecto;
+  }
+}
+
+function guardar(llave, valor) {
+  try {
+    localStorage.setItem(llave, JSON.stringify(valor));
+    return true;
+  } catch (e) {
+    avisar('No se pudo guardar en este navegador', 'error');
+    return false;
+  }
+}
+
+const estado = {
+  sesion: null,            // { token, usuario, negocio }
+  vista: '',
+  productos: [],
+  porCodigo: new Map(),
+  promociones: [],
+  promos: new Map(),
+  fechaCatalogo: null,
+  turno: null,             // turno de caja abierto del usuario
+  carrito: [],
+  filaCarrito: -1,
+  resultados: [],
+  filaResultado: 0,
+  metodo: 'Efectivo',
+  teclasCobro: 0
+};
+
+/** Cada negocio tiene sus propios datos locales: nunca se mezclan. */
+const llave = (nombre) => `pos_${estado.sesion.negocio.id}_${nombre}`;
+
+const aCentimos = (soles) => Math.round(Number(soles) * 100);
+const soles = (centimos) => 'S/ ' + (centimos / 100).toFixed(2);
+const normalizar = (t) => String(t).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+const escapar = (t) => String(t).replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const fechaLima = (fecha = new Date()) =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit' }).format(fecha);
+
+let temporizadorAviso;
+function avisar(mensaje, tipo = 'ok') {
+  const caja = $('aviso');
+  caja.textContent = mensaje;
+  caja.className = `aviso ${tipo === 'error' ? 'error-aviso' : tipo}`;
+  clearTimeout(temporizadorAviso);
+  temporizadorAviso = setTimeout(() => caja.classList.add('hidden'), 3800);
+}
+
+/* ============================================================
+ * 2. DIÁLOGO DE FORMULARIO REUTILIZABLE
+ * ============================================================ */
+
+/**
+ * campos: [{ nombre, etiqueta, tipo, valor, opciones, soloLectura }]
+ * alEnviar(valores) puede lanzar un Error: se muestra sin cerrar el diálogo.
+ */
+function abrirFormulario({ titulo, texto = '', secreto = '', campos = [], boton = 'Guardar', obligatorio = false, alEnviar }) {
+  const dialogo = $('dialogoForm');
+  const form = $('formDialogo');
+  const control = (c) => {
+    if (c.tipo === 'select') {
+      return `<select name="${c.nombre}">${c.opciones.map((o) =>
+        `<option value="${escapar(o)}" ${o === c.valor ? 'selected' : ''}>${escapar(o)}</option>`).join('')}</select>`;
+    }
+    return `<input name="${c.nombre}" type="${c.tipo || 'text'}" value="${escapar(c.valor ?? '')}"
+      ${c.tipo === 'number' ? 'step="any"' : ''} ${c.soloLectura ? 'readonly' : ''} autocomplete="off">`;
+  };
+  form.innerHTML = `
+    <h2>${escapar(titulo)}</h2>
+    ${texto ? `<p class="nota">${escapar(texto)}</p>` : ''}
+    ${secreto ? `<div class="secreto">${escapar(secreto)}</div>` : ''}
+    ${campos.map((c) => `<label class="campo">${escapar(c.etiqueta)}${control(c)}</label>`).join('')}
+    <p class="error" role="alert"></p>
+    <div class="acciones">
+      ${obligatorio || !alEnviar ? '' : '<button type="button" class="btn" data-cerrar>Cancelar</button>'}
+      <button type="submit" class="btn btn-primario">${escapar(boton)}</button>
+    </div>`;
+
+  dialogo.oncancel = (e) => { if (obligatorio) e.preventDefault(); };
+  const cancelar = form.querySelector('[data-cerrar]');
+  if (cancelar) cancelar.onclick = () => dialogo.close();
+
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const enviar = form.querySelector('[type=submit]');
+    const valores = Object.fromEntries(new FormData(form));
+    enviar.disabled = true;
+    try {
+      if (alEnviar) await alEnviar(valores);
+      // Si alEnviar abrió otro formulario, no se cierra.
+      if (form.contains(enviar)) dialogo.close();
+    } catch (error) {
+      form.querySelector('.error').textContent = error.message;
+      enviar.disabled = false;
+    }
+  };
+  if (!dialogo.open) dialogo.showModal();
+  const primero = form.querySelector('input:not([readonly]), select');
+  if (primero) primero.focus();
+}
+
+/* ============================================================
+ * 3. API Y SESIÓN
+ * ============================================================ */
+
+class ErrorApi extends Error {
+  constructor(mensaje, codigo) {
+    super(mensaje);
+    this.codigo = codigo;
+  }
+}
+
+async function api(accion, datos = {}) {
+  const token = estado.sesion ? estado.sesion.token : undefined;
+  const control = new AbortController();
+  const limite = setTimeout(() => control.abort(), 45000);
+  let respuesta;
+  try {
+    // text/plain evita el preflight CORS de Apps Script.
+    const r = await fetch(CONFIG.API_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...datos, accion, token }),
+      signal: control.signal,
+      cache: 'no-store'
+    });
+    respuesta = await r.json();
+  } catch (e) {
+    throw new ErrorApi('Sin conexión con el servidor', 'RED');
+  } finally {
+    clearTimeout(limite);
+  }
+  if (!respuesta.ok) {
+    // Solo se cierra si la respuesta corresponde a la sesión actual.
+    if (respuesta.codigo === 'SESION' && estado.sesion && estado.sesion.token === token) {
+      mostrarLogin(respuesta.error);
+    }
+    throw new ErrorApi(respuesta.error, respuesta.codigo);
+  }
+  return respuesta;
+}
+
+function mostrarLogin(mensaje = '') {
+  estado.sesion = null;
+  localStorage.removeItem('pos_sesion');
+  document.querySelectorAll('dialog[open]').forEach((d) => d.close());
+  $('app').classList.add('hidden');
+  $('pantallaLogin').classList.remove('hidden');
+  $('formLogin').reset();
+  $('errorLogin').textContent = mensaje ||
+    (CONFIG.API_URL ? '' : 'Falta configurar API_URL en el archivo config.js');
+  $('formLogin').usuario.focus();
+}
+
+async function iniciarSesion(evento) {
+  evento.preventDefault();
+  if (!CONFIG.API_URL) return;
+  const form = $('formLogin');
+  const boton = form.querySelector('button');
+  boton.disabled = true;
+  boton.textContent = 'Ingresando...';
+  $('errorLogin').textContent = '';
+  try {
+    const r = await api('login', { usuario: form.usuario.value, clave: form.clave.value });
+    estado.sesion = { token: r.token, usuario: r.usuario, negocio: r.negocio };
+    guardar('pos_sesion', estado.sesion);
+    abrirApp();
+  } catch (e) {
+    $('errorLogin').textContent = e.message;
+  } finally {
+    boton.disabled = false;
+    boton.textContent = 'Ingresar';
+  }
+}
+
+function pedirCambioClave(obligatorio) {
+  abrirFormulario({
+    titulo: obligatorio ? 'Crea tu contraseña' : 'Cambiar contraseña',
+    texto: obligatorio ? 'Estás usando una contraseña temporal. Cámbiala para continuar (mínimo 8 caracteres).' : 'Mínimo 8 caracteres.',
+    obligatorio,
+    campos: [
+      { nombre: 'actual', etiqueta: obligatorio ? 'Contraseña temporal' : 'Contraseña actual', tipo: 'password' },
+      { nombre: 'nueva', etiqueta: 'Nueva contraseña', tipo: 'password' },
+      { nombre: 'repetir', etiqueta: 'Repite la nueva contraseña', tipo: 'password' }
+    ],
+    alEnviar: async (v) => {
+      if (v.nueva !== v.repetir) throw new Error('Las contraseñas nuevas no coinciden');
+      await api('cambiarClave', { actual: v.actual, nueva: v.nueva });
+      estado.sesion.usuario.debeCambiar = false;
+      guardar('pos_sesion', estado.sesion);
+      avisar('Contraseña actualizada');
+      if (obligatorio) setTimeout(abrirApp, 0);
+    }
+  });
+}
+
+async function cerrarSesion() {
+  const pendientes = estado.sesion.negocio ? leer(llave('pendientes'), []).length : 0;
+  if (pendientes && !confirm(`Hay ${pendientes} venta(s) sin enviar. Quedarán guardadas en esta PC hasta que alguien del mismo negocio ingrese. ¿Salir?`)) return;
+  try { await api('logout'); } catch (e) { /* sin conexión: se cierra localmente */ }
+  mostrarLogin();
+}
+
+/* ============================================================
+ * 4. NAVEGACIÓN POR ROL
+ * ============================================================ */
+
+const VISTAS = {
+  vender: 'Vender', productos: 'Productos', promociones: 'Promociones',
+  ventas: 'Reporte de ventas', cajas: 'Cierres de caja', usuarios: 'Usuarios', negocios: 'Negocios'
+};
+const VISTAS_POR_ROL = {
+  superadmin: ['negocios'],
+  admin: ['vender', 'productos', 'promociones', 'ventas', 'cajas', 'usuarios'],
+  cajero: ['vender']
+};
+
+function abrirApp() {
+  const { usuario, negocio } = estado.sesion;
+  $('pantallaLogin').classList.add('hidden');
+  if (usuario.debeCambiar) {
+    $('app').classList.add('hidden');
+    pedirCambioClave(true);
+    return;
+  }
+  $('app').classList.remove('hidden');
+  $('cuentaNombre').textContent = usuario.nombre;
+  $('cuentaNegocio').textContent = negocio ? negocio.nombre : 'Superadministrador';
+  $('menu').innerHTML = VISTAS_POR_ROL[usuario.rol]
+    .map((v) => `<button type="button" data-vista="${v}">${VISTAS[v]}</button>`).join('');
+
+  cargarCatalogo({ productos: [], promociones: [], fecha: null });
+  estado.carrito = [];
+  estado.turno = null;
+  if (negocio) {
+    const copia = leer(llave('catalogo'), null);
+    if (copia) cargarCatalogo(copia); // búsquedas instantáneas desde el primer segundo
+    estado.turno = leer(llave(`turno_${usuario.usuario}`), null);
+    estado.carrito = leer(llave('carrito'), []);
+    estado.carrito.forEach((i) => { i.producto = estado.porCodigo.get(i.producto.codigo) || i.producto; });
+    estado.filaCarrito = estado.carrito.length - 1;
+    pintarCarrito();
+    pintarResumen();
+  }
+  irA(VISTAS_POR_ROL[usuario.rol][0]);
+  if (negocio) sincronizar();
+}
+
+function irA(vista) {
+  estado.vista = vista;
+  $('titulo').textContent = VISTAS[vista];
+  document.querySelectorAll('#menu button').forEach((b) =>
+    b.toggleAttribute('aria-current', false) || (b.dataset.vista === vista && b.setAttribute('aria-current', 'page')));
+  const caja = vista === 'vender';
+  $('vistaVender').classList.toggle('hidden', !caja);
+  $('vistaPanel').classList.toggle('hidden', caja);
+  $('btnSincronizar').classList.toggle('hidden', !caja);
+  Caja.pintar();
+  pintarEstado();
+  if (caja) { pintarCarrito(); pintarResumen(); $('buscador').focus(); }
+  else window.Panel.mostrar(vista);
+}
+
+/* ============================================================
+ * 5. CATÁLOGO Y BÚSQUEDA
+ * ============================================================ */
+
+function cargarCatalogo(datos) {
+  estado.productos = datos.productos.map((p) => ({ ...p, indice: normalizar(p.nombre) }));
+  estado.porCodigo = new Map(estado.productos.map((p) => [p.codigo, p]));
+  estado.promociones = datos.promociones;
+  estado.promos = new Map();
+  datos.promociones.forEach(({ codigo, mensaje }) => {
+    if (!estado.promos.has(codigo)) estado.promos.set(codigo, []);
+    estado.promos.get(codigo).push(mensaje);
+  });
+  estado.fechaCatalogo = datos.fecha;
+  estado.carrito.forEach((i) => { i.producto = estado.porCodigo.get(i.producto.codigo) || i.producto; });
+}
+
+function guardarCatalogo() {
+  guardar(llave('catalogo'), {
+    productos: estado.productos.map(({ indice, fila, ...p }) => p),
+    promociones: estado.promociones,
+    fecha: estado.fechaCatalogo
+  });
+}
+
+function interpretarEntrada(texto) {
+  const partes = texto.trim().match(/^(\d{1,4})\s*\*\s*(.*)$/);
+  return partes
+    ? { cantidad: Math.max(1, Number(partes[1])), consulta: partes[2].trim() }
+    : { cantidad: 1, consulta: texto.trim() };
+}
+
+function buscar(consulta) {
+  if (!consulta) return [];
+  const palabras = normalizar(consulta).split(/\s+/);
+  const exacto = estado.porCodigo.get(consulta);
+  const lista = exacto ? [exacto] : [];
+  for (const p of estado.productos) {
+    if (lista.length >= MAX_RESULTADOS) break;
+    if (p !== exacto && (p.codigo.startsWith(consulta) || palabras.every((w) => p.indice.includes(w)))) lista.push(p);
+  }
+  return lista;
+}
+
+function pintarResultados() {
+  const { consulta } = interpretarEntrada($('buscador').value);
+  const ul = $('resultados');
+  ul.classList.toggle('hidden', !consulta);
+  if (!consulta) return;
+  ul.innerHTML = estado.resultados.length
+    ? estado.resultados.map((p, i) => `
+        <li data-i="${i}" class="${i === estado.filaResultado ? 'fila-activa' : ''}">
+          <span>${escapar(p.nombre)}<small>${escapar(p.codigo)}</small></span>
+          <span><b>${soles(aCentimos(p.precioUnidad))}</b><small class="${p.stock > 0 ? '' : 'mal'}">Stock ${p.stock}</small></span>
+        </li>`).join('')
+    : '<li>No hay productos con ese nombre o código</li>';
+  const activo = ul.querySelector('.fila-activa');
+  if (activo) activo.scrollIntoView({ block: 'nearest' });
+}
+
+function alEscribir() {
+  estado.resultados = buscar(interpretarEntrada($('buscador').value).consulta);
+  estado.filaResultado = 0;
+  pintarResultados();
+}
+
+function limpiarBuscador() {
+  $('buscador').value = '';
+  estado.resultados = [];
+  pintarResultados();
+}
+
+function confirmarBusqueda() {
+  const { cantidad, consulta } = interpretarEntrada($('buscador').value);
+  if (!consulta) return;
+  let producto = estado.porCodigo.get(consulta);
+  // Un código largo desconocido NO debe agregar un producto parecido.
+  if (!producto && !/^\d{6,}$/.test(consulta)) producto = estado.resultados[estado.filaResultado];
+  if (!producto) {
+    avisar(`Producto no encontrado: ${consulta}`, 'error');
+    $('buscador').select();
+    return;
+  }
+  agregarAlCarrito(producto, cantidad);
+  limpiarBuscador();
+}
+
+/* ============================================================
+ * 6. CARRITO
+ * ============================================================ */
+
+function precioAplicado(p, cantidad) {
+  const mayor = p.minMayor > 0 && p.precioMayor > 0 && cantidad >= p.minMayor;
+  return { tipo: mayor ? 'MAYOR' : 'UNIDAD', centimos: aCentimos(mayor ? p.precioMayor : p.precioUnidad) };
+}
+
+function totales() {
+  let total = 0, subtotal = 0, unidades = 0;
+  estado.carrito.forEach(({ producto, cantidad }) => {
+    total += precioAplicado(producto, cantidad).centimos * cantidad;
+    subtotal += aCentimos(producto.precioUnidad) * cantidad;
+    unidades += cantidad;
+  });
+  return { total, subtotal, unidades, ahorro: subtotal - total };
+}
+
+function agregarAlCarrito(producto, cantidad) {
+  if (producto.precioUnidad <= 0) { avisar(`"${producto.nombre}" no tiene precio`, 'error'); return; }
+  let i = estado.carrito.findIndex((x) => x.producto.codigo === producto.codigo);
+  const esNuevo = i === -1;
+  if (esNuevo) i = estado.carrito.push({ producto, cantidad: 0 }) - 1;
+  estado.carrito[i].cantidad += cantidad;
+  estado.filaCarrito = i;
+  pintarCarrito();
+  if (esNuevo && estado.promos.has(producto.codigo)) {
+    const caja = $('sugerencias');
+    caja.classList.remove('destello');
+    void caja.offsetWidth;
+    caja.classList.add('destello');
+  }
+  if (estado.carrito[i].cantidad > producto.stock) {
+    avisar(`Stock registrado de "${producto.nombre}": ${producto.stock}`, 'alerta');
+  }
+}
+
+function fijarCantidad(i, cantidad) {
+  const item = estado.carrito[i];
+  if (!item || !Number.isInteger(cantidad) || cantidad < 1 || cantidad > 9999) return;
+  item.cantidad = cantidad;
+  estado.filaCarrito = i;
+  pintarCarrito();
+}
+
+function quitar(i) {
+  if (!estado.carrito[i]) return;
+  estado.carrito.splice(i, 1);
+  estado.filaCarrito = Math.min(i, estado.carrito.length - 1);
+  pintarCarrito();
+}
+
+function pedirCantidad() {
+  const i = estado.filaCarrito;
+  const item = estado.carrito[i];
+  if (!item) return;
+  abrirFormulario({
+    titulo: item.producto.nombre,
+    campos: [{ nombre: 'cantidad', etiqueta: 'Cantidad', tipo: 'number', valor: item.cantidad }],
+    boton: 'Cambiar cantidad',
+    alEnviar: (v) => {
+      const n = Number(v.cantidad);
+      if (!Number.isInteger(n) || n < 1 || n > 9999) throw new Error('Escribe un número entero entre 1 y 9999');
+      fijarCantidad(i, n);
+    }
+  });
+  $('formDialogo').cantidad.select();
+}
+
+function pintarCarrito() {
+  if (!estado.sesion || !estado.sesion.negocio) return;
+  $('carrito').innerHTML = estado.carrito.map(({ producto, cantidad }, i) => {
+    const precio = precioAplicado(producto, cantidad);
+    return `
+      <tr data-i="${i}" class="${i === estado.filaCarrito ? 'fila-activa' : ''}">
+        <td><b>${escapar(producto.nombre)}</b><small>${escapar(producto.codigo)}</small>
+          ${cantidad > producto.stock ? '<small class="mal">Supera el stock</small>' : ''}</td>
+        <td class="centro">
+          <button type="button" class="paso" data-accion="menos" aria-label="Restar">−</button>
+          <button type="button" class="cantidad" data-accion="editar">${cantidad}</button>
+          <button type="button" class="paso" data-accion="mas" aria-label="Sumar">+</button>
+        </td>
+        <td class="num">${soles(precio.centimos)}${precio.tipo === 'MAYOR' ? '<small class="mayor">Precio por mayor</small>' : ''}</td>
+        <td class="num"><b>${soles(precio.centimos * cantidad)}</b></td>
+        <td><button type="button" class="quitar" data-accion="quitar" aria-label="Quitar">✕</button></td>
+      </tr>`;
+  }).join('');
+
+  const t = totales();
+  $('carritoVacio').classList.toggle('hidden', estado.carrito.length > 0);
+  $('totalUnidades').textContent = t.unidades;
+  $('subtotal').textContent = soles(t.subtotal);
+  $('ahorro').textContent = soles(t.ahorro);
+  $('total').textContent = soles(t.total);
+  $('btnCobrar').disabled = !estado.carrito.length;
+
+  const mensajes = [...new Set(estado.carrito.flatMap((i) => estado.promos.get(i.producto.codigo) || []))];
+  $('sugerencias').classList.toggle('hidden', !mensajes.length);
+  $('listaSugerencias').innerHTML = mensajes.map((m) => `<li>${escapar(m)}</li>`).join('');
+
+  const activa = $('carrito').querySelector('.fila-activa');
+  if (activa) activa.scrollIntoView({ block: 'nearest' });
+  guardar(llave('carrito'), estado.carrito);
+}
+
+/* ============================================================
+ * 7. COBRO
+ * ============================================================ */
+
+function abrirCobro() {
+  if (!estado.carrito.length || document.querySelector('dialog[open]')) return;
+  limpiarBuscador();
+  $('cobroTotal').textContent = soles(totales().total);
+  $('recibido').value = '';
+  $('dialogoCobro').showModal();
+  elegirMetodo('Efectivo');
+}
+
+function elegirMetodo(metodo) {
+  estado.metodo = metodo;
+  estado.teclasCobro = 0;
+  document.querySelectorAll('.metodo').forEach((b) => b.classList.toggle('activo', b.dataset.metodo === metodo));
+  $('zonaEfectivo').classList.toggle('hidden', metodo !== 'Efectivo');
+  (metodo === 'Efectivo' ? $('recibido') : $('btnConfirmar')).focus();
+  calcularVuelto();
+}
+
+function calcularVuelto() {
+  const total = totales().total;
+  const texto = $('recibido').value.trim().replace(',', '.');
+  let r = { valido: true, centimos: 0, error: '' };
+  if (estado.metodo === 'Efectivo' && texto) {
+    const recibido = aCentimos(texto);
+    if (!/^\d+(\.\d{1,2})?$/.test(texto)) r = { valido: false, centimos: 0, error: 'Monto no válido' };
+    else if (recibido < total) r = { valido: false, centimos: 0, error: `Falta ${soles(total - recibido)}` };
+    else if (recibido - total > MAX_VUELTO_CENTIMOS) r = { valido: false, centimos: 0, error: 'Monto demasiado alto, revisa' };
+    else r.centimos = recibido - total;
+  }
+  $('vuelto').textContent = soles(r.centimos);
+  $('cobroError').textContent = r.error;
+  return r;
+}
+
+function generarTicketId() {
+  const marca = new Date().toISOString().replace(/\D/g, '').slice(0, 14);
+  const azar = Array.from(crypto.getRandomValues(new Uint8Array(4)), (n) => n.toString(16).padStart(2, '0')).join('');
+  return `T-${marca}-${azar.toUpperCase()}`;
+}
+
+function confirmarVenta() {
+  if (!$('dialogoCobro').open || !estado.carrito.length) return;
+  const pago = calcularVuelto();
+  if (!pago.valido) return;
+  const venta = {
+    ticketId: generarTicketId(),
+    timestamp: new Date().toISOString(),
+    metodo: estado.metodo,
+    usuario: estado.sesion.usuario.usuario,
+    turnoId: estado.turno ? estado.turno.id : '',
+    items: estado.carrito.map(({ producto, cantidad }) => {
+      const precio = precioAplicado(producto, cantidad);
+      return { codigo: producto.codigo, nombre: producto.nombre, cantidad, precio: precio.centimos / 100, tipo: precio.tipo };
+    })
+  };
+  // Primero se asegura la venta en disco; después se limpia el carrito.
+  if (!guardar(llave('pendientes'), [...leer(llave('pendientes'), []), venta])) {
+    $('cobroError').textContent = 'No se pudo guardar la venta. No cierres esta ventana.';
+    return;
+  }
+  const recibido = estado.metodo === 'Efectivo' ? totalVenta(venta) + pago.centimos : null;
+  Caja.recordarVenta(venta, recibido, pago.centimos);
+  descontarStock(venta);
+  guardarCatalogo();
+  estado.carrito = [];
+  estado.filaCarrito = -1;
+  $('dialogoCobro').close();
+  pintarCarrito();
+  pintarResumen();
+  pintarEstado();
+  $('buscador').focus();
+  avisar(`Venta registrada. Vuelto: ${soles(pago.centimos)}`);
+  enviarPendientes();
+  if ($('autoImprimir').checked) Caja.imprimirUltima();
+}
+
+function descontarStock(venta) {
+  venta.items.forEach((item) => {
+    const p = estado.porCodigo.get(item.codigo);
+    if (p) p.stock -= item.cantidad;
+  });
+}
+
+const totalVenta = (v) => v.items.reduce((s, i) => s + aCentimos(i.precio) * i.cantidad, 0);
+
+/** Lo confirmado por el servidor más lo que aún está en cola. */
+function pintarResumen() {
+  if (!estado.sesion || !estado.sesion.negocio) return;
+  const guardado = leer(llave('resumen'), null);
+  const r = guardado && guardado.fecha === fechaLima() ? guardado : { tickets: 0, total: 0, porMetodo: {} };
+  let tickets = r.tickets;
+  let total = aCentimos(r.total);
+  const metodos = Object.fromEntries(METODOS.map((m) => [m, aCentimos(r.porMetodo[m] || 0)]));
+  leer(llave('pendientes'), [])
+    .filter((v) => fechaLima(new Date(v.timestamp)) === fechaLima())
+    .forEach((v) => { tickets += 1; total += totalVenta(v); metodos[v.metodo] += totalVenta(v); });
+  $('resTickets').textContent = tickets;
+  $('resTotal').textContent = soles(total);
+  $('resMetodos').innerHTML = METODOS
+    .map((m) => `<div class="metodo-fila"><span>${m}</span><span>${soles(metodos[m])}</span></div>`).join('');
+}
+
+/* ============================================================
+ * 8. SINCRONIZACIÓN
+ * ============================================================ */
+
+// Envíos y descargas van de uno en uno para no mezclar el stock.
+let turno = Promise.resolve();
+function enSerie(tarea) {
+  turno = turno.then(tarea).catch((e) => console.error(e));
+  return turno;
+}
+
+async function procesarCola() {
+  const sesion = estado.sesion;
+  if (!sesion || !sesion.negocio) return;
+  const kPendientes = llave('pendientes'), kRechazadas = llave('rechazadas'), kResumen = llave('resumen');
+  while (estado.sesion === sesion) {
+    const venta = leer(kPendientes, [])[0];
+    if (!venta) break;
+    let respuesta = null;
+    try {
+      respuesta = await api('venta', { venta });
+    } catch (e) {
+      if (e.codigo !== 'RECHAZADA') {
+        if (e.codigo !== 'RED' && e.codigo !== 'SESION') avisar(`Venta en espera: ${e.message}`, 'error');
+        break; // se conserva en la cola
+      }
+      if (!guardar(kRechazadas, [...leer(kRechazadas, []), { ...venta, error: e.message }])) break;
+    }
+    guardar(kPendientes, leer(kPendientes, []).filter((v) => v.ticketId !== venta.ticketId));
+    if (respuesta) {
+      guardar(kResumen, respuesta.resumen);
+      if (respuesta.noEncontrados.length) {
+        avisar(`Sin descontar stock (producto eliminado): ${respuesta.noEncontrados.join(', ')}`, 'alerta');
+      }
+    }
+    if (estado.sesion === sesion) { pintarResumen(); pintarEstado(); }
+  }
+}
+
+const enviarPendientes = () => enSerie(procesarCola);
+
+function sincronizar() {
+  const sesion = estado.sesion;
+  if (!sesion || !sesion.negocio) return Promise.resolve();
+  const boton = $('btnSincronizar');
+  boton.disabled = true;
+  return enSerie(async () => {
+    try {
+      await procesarCola();
+      if (estado.sesion !== sesion) return;
+      const datos = await api('catalogo');
+      if (estado.sesion !== sesion) return;
+      cargarCatalogo({ ...datos, fecha: new Date().toISOString() });
+      leer(llave('pendientes'), []).forEach(descontarStock);
+      guardarCatalogo();
+      guardar(llave('resumen'), datos.resumen);
+      Caja.fijarTurno(datos.turno);
+      // El rol o el nombre pudieron cambiar desde el último ingreso.
+      const cambioRol = datos.usuario.rol !== sesion.usuario.rol;
+      Object.assign(sesion, { usuario: datos.usuario, negocio: datos.negocio });
+      guardar('pos_sesion', sesion);
+      if (cambioRol || datos.usuario.debeCambiar) { setTimeout(abrirApp, 0); return; }
+      pintarCarrito();
+      pintarResumen();
+      alEscribir();
+      avisar(`Inventario sincronizado: ${estado.productos.length} productos`);
+    } catch (e) {
+      if (estado.sesion !== sesion) return;
+      if (e.codigo === 'CAMBIAR_CLAVE') {
+        sesion.usuario.debeCambiar = true;
+        abrirApp();
+      } else {
+        avisar(`${e.message}. Se usa la copia guardada en esta PC.`, 'error');
+      }
+    } finally {
+      boton.disabled = false;
+      pintarEstado();
+    }
+  });
+}
+
+function pintarEstado() {
+  const negocio = estado.sesion && estado.sesion.negocio;
+  const chip = $('estadoConexion');
+  chip.textContent = navigator.onLine ? 'En línea' : 'Sin conexión';
+  chip.className = `chip ${navigator.onLine ? '' : 'mal'}`;
+  const pendientes = negocio ? leer(llave('pendientes'), []).length : 0;
+  const rechazadas = negocio ? leer(llave('rechazadas'), []).length : 0;
+  $('btnPendientes').classList.toggle('hidden', !pendientes);
+  $('btnPendientes').textContent = `${pendientes} venta(s) por enviar`;
+  $('btnRechazadas').classList.toggle('hidden', !rechazadas);
+  $('btnRechazadas').textContent = `${rechazadas} venta(s) rechazada(s)`;
+}
+
+/* ============================================================
+ * 9. TECLADO Y EVENTOS
+ * ============================================================ */
+
+function teclasCobro(e) {
+  const atajos = { e: 'Efectivo', y: 'Yape', p: 'Plin', t: 'Tarjeta' };
+  const letra = e.key.toLowerCase();
+  if (atajos[letra] && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); elegirMetodo(atajos[letra]); return; }
+  if (e.key === 'Enter') {
+    if (document.activeElement === $('btnCancelarCobro')) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    if (estado.metodo !== 'Efectivo' && estado.teclasCobro >= 4) {
+      estado.teclasCobro = 0;
+      $('cobroError').textContent = 'Se detectó un escaneo. Presiona Enter otra vez para confirmar.';
+      return;
+    }
+    confirmarVenta();
+    return;
+  }
+  if (/^\d$/.test(e.key)) estado.teclasCobro += 1;
+}
+
+function teclasGlobales(e) {
+  if (!estado.sesion || estado.vista !== 'vender') return;
+  if (['F2', 'F4', 'F6', 'F7', 'F8', 'F9'].includes(e.key)) e.preventDefault();
+  if ($('dialogoCobro').open) { teclasCobro(e); return; }
+  if ($('dialogoForm').open) return;
+
+  const buscador = $('buscador');
+  const vacio = buscador.value === '';
+  switch (e.key) {
+    case 'F2': buscador.focus(); buscador.select(); return;
+    case 'F4': pedirCantidad(); return;
+    case 'F6':
+      if (estado.carrito.length && confirm('¿Anular toda la venta actual?')) {
+        estado.carrito = [];
+        estado.filaCarrito = -1;
+        pintarCarrito();
+      }
+      buscador.focus();
+      return;
+    case 'F7': Caja.imprimirUltima(); return;
+    case 'F8': sincronizar(); return;
+    case 'F9': abrirCobro(); return;
+    case 'Escape': limpiarBuscador(); buscador.focus(); return;
+    case 'Enter':
+      if (document.activeElement === buscador) { e.preventDefault(); if (!e.repeat) confirmarBusqueda(); }
+      return;
+    case 'ArrowDown':
+    case 'ArrowUp': {
+      e.preventDefault();
+      const paso = e.key === 'ArrowDown' ? 1 : -1;
+      const mover = (i, largo) => Math.max(0, Math.min(largo - 1, i + paso));
+      if (vacio) { estado.filaCarrito = mover(estado.filaCarrito, estado.carrito.length); pintarCarrito(); }
+      else { estado.filaResultado = mover(estado.filaResultado, estado.resultados.length); pintarResultados(); }
+      return;
+    }
+  }
+  if (vacio && !e.ctrlKey && !e.metaKey) {
+    const item = estado.carrito[estado.filaCarrito];
+    if (e.key === '+' || e.key === '-') {
+      e.preventDefault();
+      if (item) fijarCantidad(estado.filaCarrito, item.cantidad + (e.key === '+' ? 1 : -1));
+      return;
+    }
+    if (e.key === 'Delete') { e.preventDefault(); quitar(estado.filaCarrito); return; }
+  }
+  // El lector de barras funciona aunque el foco esté en otro lado.
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && document.activeElement !== buscador) buscador.focus();
+}
+
+function conectarEventos() {
+  document.addEventListener('keydown', teclasGlobales);
+  $('formLogin').addEventListener('submit', iniciarSesion);
+  $('menu').addEventListener('click', (e) => {
+    const boton = e.target.closest('[data-vista]');
+    if (boton) irA(boton.dataset.vista);
+  });
+  $('btnSalir').addEventListener('click', cerrarSesion);
+  $('btnClave').addEventListener('click', () => pedirCambioClave(false));
+  $('buscador').addEventListener('input', alEscribir);
+
+  $('resultados').addEventListener('click', (e) => {
+    const li = e.target.closest('li[data-i]');
+    if (!li) return;
+    agregarAlCarrito(estado.resultados[Number(li.dataset.i)], interpretarEntrada($('buscador').value).cantidad);
+    limpiarBuscador();
+    $('buscador').focus();
+  });
+
+  $('carrito').addEventListener('click', (e) => {
+    const fila = e.target.closest('tr[data-i]');
+    if (!fila) return;
+    const i = Number(fila.dataset.i);
+    const boton = e.target.closest('[data-accion]');
+    const accion = boton ? boton.dataset.accion : '';
+    estado.filaCarrito = i;
+    if (accion === 'mas') fijarCantidad(i, estado.carrito[i].cantidad + 1);
+    else if (accion === 'menos') fijarCantidad(i, estado.carrito[i].cantidad - 1);
+    else if (accion === 'quitar') quitar(i);
+    else pintarCarrito();
+    if (accion === 'editar') pedirCantidad();
+    else $('buscador').focus();
+  });
+
+  document.querySelectorAll('.metodo').forEach((b) => b.addEventListener('click', () => elegirMetodo(b.dataset.metodo)));
+  $('recibido').addEventListener('input', calcularVuelto);
+  $('btnCobrar').addEventListener('click', abrirCobro);
+  $('btnConfirmar').addEventListener('click', confirmarVenta);
+  $('btnCancelarCobro').addEventListener('click', () => $('dialogoCobro').close());
+  $('dialogoCobro').addEventListener('close', () => $('buscador').focus());
+  $('btnSincronizar').addEventListener('click', () => sincronizar().then(() => $('buscador').focus()));
+  $('btnPendientes').addEventListener('click', enviarPendientes);
+  $('btnRechazadas').addEventListener('click', () => abrirFormulario({
+    titulo: 'Ventas rechazadas',
+    texto: 'Regístralas a mano en la hoja de ventas: ' + leer(llave('rechazadas'), [])
+      .map((v) => `${v.ticketId}, ${soles(totalVenta(v))}, ${v.metodo} (${v.error})`).join(' | '),
+    boton: 'Entendido'
+  }));
+
+  window.addEventListener('online', () => { pintarEstado(); enviarPendientes(); });
+  window.addEventListener('offline', pintarEstado);
+  setInterval(() => { enviarPendientes(); pintarResumen(); }, 30000);
+}
+
+/* ============================================================
+ * 10. INICIO
+ * ============================================================ */
+
+window.addEventListener('DOMContentLoaded', () => {
+  document.querySelectorAll('[data-marca]').forEach((el) => { el.textContent = CONFIG.MARCA; });
+  document.title = `${CONFIG.MARCA} · Punto de venta`;
+  conectarEventos();
+  estado.sesion = leer('pos_sesion', null);
+  if (estado.sesion && CONFIG.API_URL) abrirApp();
+  else mostrarLogin();
+});
