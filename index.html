@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="styles.css?v=20261212">
+  <link rel="stylesheet" href="styles.css?v=20261212b">
 </head>
 <body>
 
@@ -16,8 +16,12 @@
   <section id="pantallaLogin" class="login hidden">
     <div class="login-sombra">
       <form id="formLogin" class="login-tarjeta">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-2.4-1.6L13.2 21 12 20.2 10.8 21l-2.4-1.6L6 21z"/><path d="M9.5 8h5M9.5 12h5"/></svg>
+        </div>
         <p class="marca" data-marca></p>
         <h1>Ingresa a tu caja</h1>
+        <p class="sub">Usa el usuario que te entregó tu administrador.</p>
         <label class="campo">Usuario
           <input name="usuario" autocomplete="username" autocapitalize="none" required>
         </label>
@@ -159,10 +163,10 @@
 
   <div id="aviso" class="aviso hidden" role="status"></div>
 
-  <script src="config.js?v=20261212"></script>
-  <script src="app.js?v=20261212"></script>
-  <script src="caja.js?v=20261212"></script>
-  <script src="panel.js?v=20261212"></script>
-  <script src="panel-extra.js?v=20261212"></script>
+  <script src="config.js?v=20261212b"></script>
+  <script src="app.js?v=20261212b"></script>
+  <script src="caja.js?v=20261212b"></script>
+  <script src="panel.js?v=20261212b"></script>
+  <script src="panel-extra.js?v=20261212b"></script>
 </body>
 </html>
