@@ -49,23 +49,37 @@ kbd { font: 600 11px var(--cuerpo); border: 1px solid currentColor; border-radiu
 
 /* ---------- Login ---------- */
 .marca { font-weight: 800; font-size: 22px; letter-spacing: -.02em; }
-.login { height: 100vh; display: grid; place-items: center; padding: 24px; overflow: auto;
-  background: radial-gradient(ellipse 70% 60% at 50% 0%, var(--petroleo-2), var(--petroleo) 70%); }
-/* La sombra va en el contenedor porque la máscara recorta la sombra de la tarjeta. */
-.login-sombra { width: min(420px, 100%); filter: drop-shadow(0 30px 50px rgba(0, 0, 0, .35)); }
-.login-tarjeta { display: flex; flex-direction: column; gap: 16px; background: var(--papel); color: var(--texto); border-radius: 22px 22px 0 0; padding: 36px 36px 48px;
-  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 16px 100%; }
-.login-tarjeta .marca { color: var(--petroleo); }
-.login-tarjeta h1 { font-size: 30px; letter-spacing: -.03em; margin: 0 0 6px; }
+.login { height: 100vh; display: grid; place-items: center; padding: 24px; overflow: auto; position: relative; isolation: isolate;
+  background:
+    radial-gradient(600px 420px at 12% 8%, rgba(143, 227, 192, .28), transparent 70%),
+    radial-gradient(560px 420px at 92% 94%, rgba(255, 182, 39, .20), transparent 70%),
+    linear-gradient(160deg, #0a2f2e 0%, #0d3b3a 55%, #0b2c2b 100%); }
+/* Cuadrícula tenue que se desvanece hacia los bordes */
+.login::before { content: ""; position: absolute; inset: 0; z-index: -1;
+  background-image: linear-gradient(rgba(255, 255, 255, .06) 1px, transparent 1px), linear-gradient(90deg, rgba(255, 255, 255, .06) 1px, transparent 1px);
+  background-size: 44px 44px;
+  mask: radial-gradient(ellipse 60% 55% at 50% 50%, #000 20%, transparent 78%); }
+.login-sombra { width: min(420px, 100%); }
+.login-tarjeta { display: flex; flex-direction: column; gap: 16px; background: rgba(255, 255, 255, .97); color: var(--texto); border-radius: 28px; padding: 40px 36px 32px;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, .5) inset, 0 40px 80px -20px rgba(0, 0, 0, .55); }
+.login-tarjeta .logo { width: 56px; height: 56px; border-radius: 16px; display: grid; place-items: center; margin: 0 auto 2px;
+  color: var(--petroleo); background: linear-gradient(135deg, var(--menta), #5fcf9f); box-shadow: 0 10px 24px -8px rgba(15, 122, 85, .6); }
+.login-tarjeta .marca { color: var(--petroleo); text-align: center; font-size: 15px; letter-spacing: .14em; }
+.login-tarjeta h1 { font-size: 28px; letter-spacing: -.03em; margin: 4px 0 0; text-align: center; }
+.login-tarjeta .sub { text-align: center; color: var(--tenue); font-size: 14px; margin: -8px 0 6px; }
+.login-tarjeta .campo input { padding: 14px 15px; border-radius: 12px; background: #f4f8f7; border-color: #dfe8e7; font-size: 16px; }
+.login-tarjeta .campo input:focus { background: #fff; }
+.login-tarjeta .btn-grande { padding: 15px; border-radius: 12px; background: linear-gradient(135deg, var(--petroleo-2), var(--petroleo)); box-shadow: 0 12px 24px -10px rgba(13, 59, 58, .8); }
 .clave-caja { position: relative; display: block; }
-.clave-caja input { padding-right: 56px; }
+.clave-caja input { padding-right: 64px; }
 .ver-clave { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 0; background: none; color: var(--petroleo-2); font: 700 13px var(--cuerpo); padding: 6px 8px; cursor: pointer; }
-.login-pie { display: flex; flex-direction: column; gap: 10px; border-top: 2px dashed var(--linea); padding-top: 16px; }
+.login-pie { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding-top: 6px; }
+.login-pie .enlace { text-align: center; }
 
 /* ---------- Estructura ---------- */
 .app { display: grid; grid-template-columns: 220px 1fr; height: 100vh; }
 .barra { background: var(--petroleo); color: #fff; padding: 20px 14px; display: flex; flex-direction: column; gap: 28px; min-height: 0; }
-.barra > .marca { padding: 0 10px; }
+.barra > .marca { padding: 0 10px; font-size: 15px; line-height: 1.2; letter-spacing: .08em; }
 .menu { display: flex; flex-direction: column; gap: 4px; flex: 1; overflow: auto; }
 .menu button { text-align: left; background: none; border: 0; color: #b9d3d0; font: 600 15px var(--cuerpo); padding: 11px 12px; border-radius: 10px; cursor: pointer; }
 .menu button:hover { background: var(--petroleo-2); color: #fff; }
@@ -195,6 +209,6 @@ kbd { font: 600 11px var(--cuerpo); border: 1px solid currentColor; border-radiu
   .caja { grid-template-columns: minmax(0, 1fr) 270px; }
 }
 @media (max-width: 800px) {
-  .login-tarjeta { padding: 28px 22px 40px; }
+  .login-tarjeta { padding: 30px 22px 26px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
