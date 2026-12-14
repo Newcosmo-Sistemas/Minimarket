@@ -8,20 +8,26 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&family=Figtree:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script src="https://cdn.tailwindcss.com"></script>
-  <link rel="stylesheet" href="styles.css?v=20261212b">
+  <link rel="stylesheet" href="styles.css?v=20261213b">
 </head>
 <body>
 
   <!-- ================= LOGIN ================= -->
   <section id="pantallaLogin" class="login hidden">
-    <div class="login-sombra">
+    <aside class="login-marca" aria-hidden="true">
+      <img class="logo-grande" src="logo.png?v=20261213b" alt="">
+      <p class="nombre" data-marca></p>
+      <p class="lema">Vende, controla tu stock y cierra tu caja en un solo lugar.</p>
+      <ul class="puntos">
+        <li>Cobro rápido con lector de código de barras</li>
+        <li>Precios por mayor automáticos</li>
+        <li>Funciona aunque se caiga el internet</li>
+      </ul>
+    </aside>
+    <div class="login-lado">
       <form id="formLogin" class="login-tarjeta">
-        <div class="logo" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-2.4-1.6L13.2 21 12 20.2 10.8 21l-2.4-1.6L6 21z"/><path d="M9.5 8h5M9.5 12h5"/></svg>
-        </div>
+        <img class="logo-img" src="logo.png?v=20261213b" alt="Logo">
         <p class="marca" data-marca></p>
-        <h1>Ingresa a tu caja</h1>
-        <p class="sub">Usa el usuario que te entregó tu administrador.</p>
         <label class="campo">Usuario
           <input name="usuario" autocomplete="username" autocapitalize="none" required>
         </label>
@@ -34,7 +40,6 @@
         <p id="errorLogin" class="error" role="alert"></p>
         <button class="btn btn-primario btn-grande" type="submit">Ingresar</button>
         <div class="login-pie">
-          <button id="btnRegistro" type="button" class="enlace">¿Tienes un negocio? Solicita tu prueba gratis</button>
           <p class="nota">¿Olvidaste tu contraseña? Pídele al administrador que te asigne una nueva.</p>
         </div>
       </form>
@@ -44,7 +49,7 @@
   <!-- ================= APLICACIÓN ================= -->
   <div id="app" class="app hidden">
     <nav class="barra">
-      <p class="marca" data-marca></p>
+      <div class="barra-cab"><img src="logo.png?v=20261213b" alt=""><p class="marca" data-marca></p></div>
       <div id="menu" class="menu"></div>
       <div class="cuenta">
         <strong id="cuentaNombre"></strong>
@@ -163,10 +168,10 @@
 
   <div id="aviso" class="aviso hidden" role="status"></div>
 
-  <script src="config.js?v=20261212b"></script>
-  <script src="app.js?v=20261212b"></script>
-  <script src="caja.js?v=20261212b"></script>
-  <script src="panel.js?v=20261212b"></script>
-  <script src="panel-extra.js?v=20261212b"></script>
+  <script src="config.js?v=20261213b"></script>
+  <script src="app.js?v=20261213b"></script>
+  <script src="caja.js?v=20261213b"></script>
+  <script src="panel.js?v=20261213b"></script>
+  <script src="panel-extra.js?v=20261213b"></script>
 </body>
 </html>
