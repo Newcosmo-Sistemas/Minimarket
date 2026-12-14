@@ -255,7 +255,7 @@ async function cerrarSesion() {
 const VISTAS = {
   vender: 'Vender', productos: 'Productos', inventario: 'Inventario', promociones: 'Promociones',
   ventas: 'Ventas y reportes', clientes: 'Clientes', cajas: 'Cierres de caja', movimientos: 'Gastos y retiros',
-  usuarios: 'Usuarios', actividad: 'Actividad', negocios: 'Negocios', solicitudes: 'Solicitudes', pagos: 'Pagos'
+  usuarios: 'Usuarios', actividad: 'Actividad', negocios: 'Negocios', pagos: 'Pagos'
 };
 /** Íconos del menú (trazo simple, 24x24). */
 const ICONOS = {
@@ -270,13 +270,12 @@ const ICONOS = {
   usuarios: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
   actividad: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
   negocios: '<path d="M3 21h18M5 21V8l7-4 7 4v13"/><path d="M9 21v-6h6v6M9 11h.01M15 11h.01"/>',
-  solicitudes: '<path d="M4 4h16v12H8l-4 4z"/><path d="M8 9h8M8 12h5"/>',
   pagos: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6.5 15h3"/>'
 };
 const icono = (v) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONOS[v] || ''}</svg>`;
 
 const VISTAS_POR_ROL = {
-  superadmin: ['negocios', 'solicitudes', 'pagos', 'actividad'],
+  superadmin: ['negocios', 'pagos', 'actividad'],
   admin: ['vender', 'productos', 'inventario', 'promociones', 'ventas', 'clientes', 'cajas', 'movimientos', 'usuarios', 'actividad'],
   cajero: ['vender', 'clientes']
 };
@@ -771,34 +770,6 @@ function llenarClientes(seleccionar) {
   lista.value = actual || '';
 }
 
-/** Solicitud pública de registro de un negocio nuevo (el superadmin la aprueba). */
-function abrirRegistro() {
-  if (!CONFIG.API_URL) { $('errorLogin').textContent = 'Falta configurar API_URL en el archivo config.js'; return; }
-  abrirFormulario({
-    titulo: 'Registra tu negocio',
-    texto: `Envía tus datos y ${MARCA} revisará tu solicitud. Elige ahora tu usuario y contraseña: serán los que uses al ingresar.`,
-    campos: [
-      { nombre: 'negocio', etiqueta: 'Nombre del negocio' },
-      { nombre: 'ruc', etiqueta: 'RUC (opcional)' },
-      { nombre: 'dueno', etiqueta: 'Tu nombre' },
-      { nombre: 'telefono', etiqueta: 'Teléfono o WhatsApp para contactarte', tipo: 'tel' },
-      { nombre: 'usuario', etiqueta: 'Usuario para ingresar' },
-      { nombre: 'clave', etiqueta: 'Contraseña (mínimo 8 caracteres)', tipo: 'password' },
-      { nombre: 'repetir', etiqueta: 'Repite la contraseña', tipo: 'password' }
-    ],
-    boton: 'Enviar solicitud',
-    alEnviar: async (v) => {
-      if (v.clave !== v.repetir) throw new Error('Las contraseñas no coinciden');
-      await api('registrar', v);
-      abrirFormulario({
-        titulo: 'Solicitud enviada',
-        texto: `Te contactaremos al ${v.telefono} para activar tu prueba de ${14} días. Cuando la aprueben, ingresa con el usuario "${v.usuario.trim().toLowerCase()}" y la contraseña que elegiste.`,
-        boton: 'Entendido'
-      });
-    }
-  });
-}
-
 /* ============================================================
  * 9. TECLADO Y EVENTOS
  * ============================================================ */
@@ -874,9 +845,6 @@ function teclasGlobales(e) {
 function conectarEventos() {
   document.addEventListener('keydown', teclasGlobales);
   $('formLogin').addEventListener('submit', iniciarSesion);
-  if ($('btnRegistro')) $('btnRegistro').addEventListener('click', abrirRegistro);
-  // El enlace de registro ya no se muestra en el login; la página pública es  .../#registro
-  if (location.hash === '#registro') abrirRegistro();
   $('btnNuevoCliente').addEventListener('click', () => Panel.util.formularioCliente(null, (c) => {
     estado.clientes.push(c);
     llenarClientes(c.id);
