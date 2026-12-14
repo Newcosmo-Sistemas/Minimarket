@@ -1,6 +1,6 @@
 /**
  * Pantallas adicionales: Inventario, Ventas y reportes, Clientes (fiado),
- * Gastos y retiros, Actividad, Solicitudes y Pagos. También la importación
+ * Gastos y retiros, Actividad y Pagos. También la importación
  * de productos desde Excel/CSV y el cobro de suscripciones.
  */
 'use strict';
@@ -495,49 +495,8 @@
   }
 
   /* ============================================================
-   * Superadmin: solicitudes y pagos
+   * Superadmin: pagos
    * ============================================================ */
-
-  async function solicitudes(vigente) {
-    const r = await api('listarSolicitudes');
-    if (!vigente()) return;
-    const pendientes = r.solicitudes.filter((s) => s.estado === 'pendiente').length;
-    dibujar({
-      resumen: tarjetas([['Pendientes', pendientes], ['Revisadas', r.solicitudes.length - pendientes]]),
-      lista: r.solicitudes,
-      texto: (s) => `${s.negocio} ${s.dueno} ${s.usuario}`,
-      vacio: ['No hay solicitudes', 'Cuando alguien se registre desde la pantalla de ingreso, aparecerá aquí.'],
-      columnas: [
-        { titulo: 'Negocio', celda: (s) => `<b>${escapar(s.negocio)}</b><small>${escapar(s.ruc || 'Sin RUC')} · ${escapar(s.fecha)}</small>` },
-        { titulo: 'Dueño', celda: (s) => `${escapar(s.dueno)}<small>${escapar(s.usuario)}</small>` },
-        { titulo: 'Contacto', celda: (s) => `<a class="enlace" target="_blank" rel="noopener" href="https://wa.me/${telefonoWhatsapp(s.telefono)}">${escapar(s.telefono)}</a>` },
-        { titulo: 'Estado', celda: (s) => chip(s.estado === 'pendiente' ? 'Pendiente' : s.estado === 'aprobada' ? 'Aprobada' : 'Rechazada', s.estado === 'rechazada' ? 'mal' : s.estado === 'aprobada' ? '' : 'neutro') },
-        { titulo: '', clase: 'num', celda: (s, i) => (s.estado === 'pendiente' ? `${botonFila('aprobar', i, 'Aprobar')} ${botonFila('rechazar', i, 'Rechazar')}` : '') }
-      ],
-      acciones: {
-        aprobar: (s) => abrirFormulario({
-          titulo: `Aprobar ${s.negocio}`,
-          texto: `Se creará su hoja de cálculo con 14 días de prueba. ${s.dueno} ingresará con el usuario "${s.usuario}" y la contraseña que eligió.`,
-          boton: 'Aprobar y crear',
-          alEnviar: async () => {
-            const a = await api('aprobarSolicitud', { id: s.id });
-            await mostrar('solicitudes');
-            abrirFormulario({
-              titulo: 'Negocio creado',
-              texto: `Avísale a ${s.dueno}: ya puede ingresar con el usuario "${a.usuario}". Su prueba vence el ${a.vence}.`,
-              boton: 'Entendido'
-            });
-          }
-        }),
-        rechazar: (s) => abrirFormulario({
-          titulo: `¿Rechazar a ${s.negocio}?`,
-          texto: 'La solicitud se marca como rechazada y se borra la contraseña que envió.',
-          boton: 'Rechazar',
-          alEnviar: () => guardarYRecargar('rechazarSolicitud', { id: s.id }, 'solicitudes', 'Solicitud rechazada')
-        })
-      }
-    });
-  }
 
   async function pagos(vigente) {
     const r = await api('listarPagos');
@@ -562,5 +521,5 @@
     });
   }
 
-  Object.assign(Panel.vistas, { inventario, ventas, clientes, movimientos, actividad, solicitudes, pagos });
+  Object.assign(Panel.vistas, { inventario, ventas, clientes, movimientos, actividad, pagos });
 })();
