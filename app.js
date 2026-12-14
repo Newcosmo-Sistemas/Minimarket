@@ -9,6 +9,8 @@
  * ============================================================ */
 
 const CONFIG = window.POS_CONFIG;
+// "Mostrador" era el nombre de prueba: si tu config.js aún lo trae, se usa el nombre por defecto.
+const MARCA = (CONFIG.MARCA && CONFIG.MARCA !== 'Mostrador') ? CONFIG.MARCA : 'SISTEMA DE VENTAS';
 const METODOS = ['Efectivo', 'Yape', 'Plin', 'Tarjeta', 'Crédito'];
 const MAX_RESULTADOS = 12;
 const MAX_VUELTO_CENTIMOS = 100000; // S/ 1000: frena códigos escaneados en "Paga con"
@@ -255,6 +257,24 @@ const VISTAS = {
   ventas: 'Ventas y reportes', clientes: 'Clientes', cajas: 'Cierres de caja', movimientos: 'Gastos y retiros',
   usuarios: 'Usuarios', actividad: 'Actividad', negocios: 'Negocios', solicitudes: 'Solicitudes', pagos: 'Pagos'
 };
+/** Íconos del menú (trazo simple, 24x24). */
+const ICONOS = {
+  vender: '<path d="M3 4h2l2.4 11h10.2L20 7H6.2"/><circle cx="9" cy="19" r="1.4"/><circle cx="17" cy="19" r="1.4"/>',
+  productos: '<path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5M12 13v8"/>',
+  inventario: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  promociones: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/>',
+  ventas: '<path d="M4 4v16h16"/><path d="m8 15 3.5-4 3 2.5L20 7"/>',
+  clientes: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.6a3.5 3.5 0 0 1 0 6.8M18 14a6.5 6.5 0 0 1 3.5 6"/>',
+  cajas: '<rect x="3" y="6" width="18" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/><path d="M6.5 9.5v.01M17.5 14.5v.01"/>',
+  movimientos: '<path d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"/>',
+  usuarios: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  actividad: '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
+  negocios: '<path d="M3 21h18M5 21V8l7-4 7 4v13"/><path d="M9 21v-6h6v6M9 11h.01M15 11h.01"/>',
+  solicitudes: '<path d="M4 4h16v12H8l-4 4z"/><path d="M8 9h8M8 12h5"/>',
+  pagos: '<rect x="2.5" y="5" width="19" height="14" rx="2"/><path d="M2.5 10h19M6.5 15h3"/>'
+};
+const icono = (v) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICONOS[v] || ''}</svg>`;
+
 const VISTAS_POR_ROL = {
   superadmin: ['negocios', 'solicitudes', 'pagos', 'actividad'],
   admin: ['vender', 'productos', 'inventario', 'promociones', 'ventas', 'clientes', 'cajas', 'movimientos', 'usuarios', 'actividad'],
@@ -274,7 +294,7 @@ function abrirApp() {
   $('btnUsuario').classList.toggle('hidden', usuario.rol !== 'superadmin');
   $('cuentaNegocio').textContent = negocio ? negocio.nombre : 'Superadministrador';
   $('menu').innerHTML = VISTAS_POR_ROL[usuario.rol]
-    .map((v) => `<button type="button" data-vista="${v}">${VISTAS[v]}</button>`).join('');
+    .map((v) => `<button type="button" data-vista="${v}">${icono(v)}<span>${VISTAS[v]}</span></button>`).join('');
 
   cargarCatalogo({ productos: [], promociones: [], fecha: null });
   estado.carrito = [];
@@ -737,7 +757,8 @@ function actualizarInsignias() {
   const boton = document.querySelector('#menu [data-vista=inventario]');
   if (!boton) return;
   const bajos = estado.productos.filter((p) => p.stock <= p.stockMin).length;
-  boton.textContent = bajos ? `${VISTAS.inventario} (${bajos})` : VISTAS.inventario;
+  boton.querySelector('span').textContent = bajos ? `${VISTAS.inventario} (${bajos})` : VISTAS.inventario;
+  boton.classList.toggle('alerta', bajos > 0);
 }
 
 /** Llena la lista de clientes del cobro a crédito, con su deuda actual. */
@@ -755,7 +776,7 @@ function abrirRegistro() {
   if (!CONFIG.API_URL) { $('errorLogin').textContent = 'Falta configurar API_URL en el archivo config.js'; return; }
   abrirFormulario({
     titulo: 'Registra tu negocio',
-    texto: `Envía tus datos y ${CONFIG.MARCA} revisará tu solicitud. Elige ahora tu usuario y contraseña: serán los que uses al ingresar.`,
+    texto: `Envía tus datos y ${MARCA} revisará tu solicitud. Elige ahora tu usuario y contraseña: serán los que uses al ingresar.`,
     campos: [
       { nombre: 'negocio', etiqueta: 'Nombre del negocio' },
       { nombre: 'ruc', etiqueta: 'RUC (opcional)' },
@@ -853,7 +874,9 @@ function teclasGlobales(e) {
 function conectarEventos() {
   document.addEventListener('keydown', teclasGlobales);
   $('formLogin').addEventListener('submit', iniciarSesion);
-  $('btnRegistro').addEventListener('click', abrirRegistro);
+  if ($('btnRegistro')) $('btnRegistro').addEventListener('click', abrirRegistro);
+  // El enlace de registro ya no se muestra en el login; la página pública es  .../#registro
+  if (location.hash === '#registro') abrirRegistro();
   $('btnNuevoCliente').addEventListener('click', () => Panel.util.formularioCliente(null, (c) => {
     estado.clientes.push(c);
     llenarClientes(c.id);
@@ -922,8 +945,8 @@ function conectarEventos() {
  * ============================================================ */
 
 window.addEventListener('DOMContentLoaded', () => {
-  document.querySelectorAll('[data-marca]').forEach((el) => { el.textContent = CONFIG.MARCA; });
-  document.title = `${CONFIG.MARCA} · Punto de venta`;
+  document.querySelectorAll('[data-marca]').forEach((el) => { el.textContent = MARCA; });
+  document.title = `${MARCA} · Punto de venta`;
   conectarEventos();
   estado.sesion = leer('pos_sesion', null);
   if (estado.sesion && CONFIG.API_URL) abrirApp();
